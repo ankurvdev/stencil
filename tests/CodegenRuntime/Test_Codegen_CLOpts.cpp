@@ -292,7 +292,7 @@ TEST_CASE("CodeGen::CommandLineArgs::Structs")
     }
     SECTION("nested-struct-opt-opt:obj1.val1")
     {
-        auto nestedobj = ParseArgs<::Objects::NestedObject>("--obj1", "--val=1");
+        auto nestedobj = ParseArgs<::Objects::NestedObject>("--obj1", "--val1=1");
         REQUIRE(nestedobj.obj1.val1 == 1);
         REQUIRE(nestedobj.obj2.val1 == false);
     }

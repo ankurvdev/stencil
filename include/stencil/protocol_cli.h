@@ -56,6 +56,7 @@ enum class TokenType
     LongOpt,
     OptVal,
 };
+
 SUPPRESS_WARNINGS_START
 SUPPRESS_CLANG_WARNING("-Wunsafe-buffer-usage")
 
@@ -80,35 +81,43 @@ SUPPRESS_WARNINGS_START
 SUPPRESS_CLANG_WARNING("-Wnrvo")
 template <typename T> struct ArgsIterator
 {
+    using Callback = void (*)(void* obj, ArgsIterator<T>& ctx);
     struct AutoPopTracker    // NOLINT
     {
-        explicit AutoPopTracker(ArgsIterator& ctxIn LFTBND) : ctx(&ctxIn) { ctx->_stackTop++; }
+        explicit AutoPopTracker(ArgsIterator& ctxIn LFTBND, ValType valtype, void* obj, Callback cb) : ctx(&ctxIn)
+        {
+            ctx->_stack[ctx->_stackTop] = {0, valtype, obj, cb};
+            ctx->_stackTop++;
+        }
         ~AutoPopTracker() { ctx->_stackTop--; }
         ArgsIterator* ctx{nullptr};
     };
 
     struct StackItem
     {
-        size_t  positionalarg{};
-        void*   ptr{nullptr};
-        ValType type{ValType::Invalid};
+        size_t   positionalarg{};
+        ValType  type{ValType::Invalid};
+        void*    ptr{nullptr};
+        Callback cb;
         // Generate help callbacks
         // Error context callbacks
     };
 
-    explicit ArgsIterator(T&& ctxIn) : _ctx(std::move(ctxIn)) {}
+    explicit ArgsIterator(T&& ctxIn) : _ctx(std::move(ctxIn)), _current(SkipEmpty(0)), _currentVal(Peek()) {}
+    [[nodiscard]] auto operator*() const { return _currentVal; }
 
-    std::pair<TokenType, std::string_view> MoveNext()
+    size_t SkipEmpty(size_t at)
     {
-        if (_hasOptVal)
-        {
-            _hasOptVal = false;
-            return {TokenType::OptVal, _optVal};
-        }
+        size_t i = at;
+        for (; i <= _ctx.Count() && _ctx.At(i).empty(); i++);
+        return i;
+    }
 
+    std::pair<TokenType, std::string_view> Peek()
+    {
+        if (_current >= _ctx.Count()) { return {TokenType::Invalid, {}}; }
         std::string_view token(_ctx.At(_current));
-        _current++;
-        if (token.empty()) { return MoveNext(); }
+        if (token.empty()) { throw std::logic_error("Didnt expect current token to be empty"); }
         if (token[0] == '-')
         {
             if (token.size() == 1) { return {TokenType::Invalid, {}}; }
@@ -130,42 +139,60 @@ template <typename T> struct ArgsIterator
             {
                 return {TokenType::LongOpt, token.substr(2)};
             }
-            _hasOptVal = true;
-            _optVal    = token.substr(index + 1);
-            if (_optVal.empty()) { throw std::invalid_argument(fmt::format("Empty value for optional arg {}", token)); }
+            if (_atOptVal) { return {TokenType::OptVal, token.substr(index + 1)}; }
             return {TokenType::LongOpt, token.substr(2, index - 2)};
         }
-        _stack[_stackTop].positionalarg++;
         return {TokenType::Positional, token};
     }
 
+    auto MoveNext()
+    {
+        if (_currentVal.first == TokenType::LongOpt)
+        {
+            auto token = _ctx.At(_current);
+            auto index = _currentVal.second.size() + 2;
+            if (token.size() > _currentVal.second.size() + 2)
+            {
+                _atOptVal   = true;
+                _currentVal = {TokenType::OptVal, token.substr(index + 1)};
+                return _currentVal;
+            }
+        }
+
+        _atOptVal   = false;
+        _current    = SkipEmpty(_current + 1);
+        _currentVal = Peek();
+        if (_currentVal.first == TokenType::Positional) { _stack[_stackTop - 1].positionalarg++; }
+        return _currentVal;
+    }
+
     void               GenerateHelp();
-    [[nodiscard]] auto Peek() const { return std::string_view(_ctx.At(_current)); }
-    [[nodiscard]] auto operator*() const { return std::string_view(_ctx.At(_current)); }
     [[nodiscard]] bool Help() const { return _helpRequested; }
-    [[nodiscard]] auto StackPos() const { return _stackTop; }
-    [[nodiscard]] auto CurrentStackItem() const { return _stack[_stackTop]; }
+    [[nodiscard]] auto StackPos() const { return _stackTop - 1; }
+    [[nodiscard]] auto CurrentStackItem() const { return _stack[_stackTop - 1]; }
+    [[nodiscard]] bool Finished() const { return _current >= _ctx.Count(); }
 
     [[nodiscard]] auto PeekNext() const
     { return _current + 1 < _ctx.Count() ? std::pair{true, _ctx.At(_current + 1)} : std::pair{false, std::string_view{}}; }
     [[nodiscard]] bool Valid(size_t stackpos) const
     {
         assert(stackpos <= _stackTop);
-        return stackpos == _stackTop && _current < _ctx.Count();
+        return stackpos == _stackTop - 1 && _current < _ctx.Count();
     }
-    auto AutoPopOnReturn() LFTBND { return AutoPopTracker(*this); }
+    auto AutoPopOnReturn(ValType valtype, void* obj, Callback cb) LFTBND { return AutoPopTracker(*this, valtype, obj, cb); }
     void EmptyStack() { _stackTop = 0; }
 
     // void MoveBack() { current--; }
 
     private:
-    bool                     _helpRequested{false};
-    bool                     _hasOptVal{false};
-    std::string_view         _optVal;
-    size_t                   _current{0};
     T                        _ctx;
     std::array<StackItem, 8> _stack;
     size_t                   _stackTop{0};
+    bool                     _helpRequested{false};
+    size_t                   _current{0};
+    bool                     _atOptVal{false};
+
+    std::pair<TokenType, std::string_view> _currentVal;
 };
 
 template <typename, typename = void> struct IsSpecialized : std::false_type
@@ -189,84 +216,6 @@ struct IterableValuesVisitors
     IterableValuesVisitors() = default;
     CLASS_DELETE_COPY_AND_MOVE(IterableValuesVisitors);
     virtual ~IterableValuesVisitors() = default;
-};
-
-}    // namespace Stencil::CLI
-
-namespace Stencil
-{
-
-struct ProtocolCLI
-{
-    using InType  = CLI::ArgsIterator<std::string_view>;
-    using OutType = std::vector<std::string>;
-};
-
-template <typename T>
-concept ConceptHasProtocolCLI = Stencil::CLI::IsSpecialized<Stencil::SerDes<T, ProtocolCLI>>::value;
-
-template <ConceptPreferVariant T> struct SerDes<T, ProtocolCLI>
-{
-    template <typename TArg> static auto Write(CLI::ArgsIterator<TArg>& ctx, T const& obj)
-    {
-        VisitorForVariant<T>::VisitActiveAlternative(obj, [&](auto const& k, auto const& v) {
-            using TKey = std::remove_cvref_t<decltype(k)>;
-            using TVal = std::remove_cvref_t<decltype(v)>;
-
-            SerDes<TKey, ProtocolCLI>::Write(ctx, k);
-            SerDes<TVal, ProtocolCLI>::Write(ctx, v);
-        });
-    }
-
-    template <typename TArg> static auto Read(T& obj, CLI::ArgsIterator<TArg>& ctx)
-    {
-        auto [type, token] = ctx.MoveNext();
-        // no optval allowed
-        // TODO : add to stack context
-        VisitorForVariant<T>::VisitAlternatives(obj, [&](auto const& key, auto& val) {
-            std::stringstream ss;
-            SerDes<std::remove_cvref_t<decltype(key)>, ProtocolString>::Write(ss, key);
-            // Has to be a boolean
-            if (!AreEqual(ss.str(), token)) { return; }
-            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(val)>, std::monostate>) { return; }
-            else
-            {
-                obj = val;
-            }
-        });
-
-        // TODO : add to stack context
-        VisitorForVariant<T>::VisitActiveAlternative(
-            obj, [&](auto, auto& val) { SerDes<std::remove_cvref_t<decltype(val)>, ProtocolCLI>::Read(val, ctx); });
-        // Once we complete processing the variant. return immediately. Dont process any more args
-    }
-};
-
-inline std::string Normalize(std::string_view const& str)
-{
-    std::stringstream ss;
-    bool              first = true;
-    bool              last  = false;
-    for (auto ch : str)
-    {
-        if (std::isupper(ch) != 0)
-        {
-            if (first || last) { ss << static_cast<char>(std::tolower(ch)); }
-            else
-            {
-                ss << '-' << static_cast<char>(std::tolower(ch));
-                last = true;
-            }
-        }
-        else
-        {
-            ch = ch == '_' ? '-' : ch;
-            ss << ch;
-            last = false;
-        }
-        first = false;
-    }
-    return ss.str();
 };
 
 template <typename TStr> inline bool AreEqual(std::string_view const& str1, TStr const& str2)
@@ -306,6 +255,89 @@ template <typename TStr> inline bool AreEqual(std::string_view const& str1, TStr
     }
     return it1 == str1.end() && it2 == std::end(str2);
 }
+}    // namespace Stencil::CLI
+
+namespace Stencil
+{
+
+struct ProtocolCLI
+{
+    using InType  = CLI::ArgsIterator<std::string_view>;
+    using OutType = std::vector<std::string>;
+};
+
+template <typename T>
+concept ConceptHasProtocolCLI = Stencil::CLI::IsSpecialized<Stencil::SerDes<T, ProtocolCLI>>::value;
+
+template <ConceptVariant T> struct SerDes<T, ProtocolCLI>
+{
+    template <typename TArg> static auto Write(CLI::ArgsIterator<TArg>& ctx, T const& obj)
+    {
+        VisitorForVariant<T>::VisitActiveAlternative(obj, [&](auto const& k, auto const& v) {
+            using TKey = std::remove_cvref_t<decltype(k)>;
+            using TVal = std::remove_cvref_t<decltype(v)>;
+
+            SerDes<TKey, ProtocolCLI>::Write(ctx, k);
+            SerDes<TVal, ProtocolCLI>::Write(ctx, v);
+        });
+    }
+
+    template <typename TArg> static void GenerateHelp(void* obj, CLI::ArgsIterator<TArg>& ctx) { TODO("Not Implemented"); }
+    template <typename TArg> static auto Read(T& obj, CLI::ArgsIterator<TArg>& ctx)
+    {
+        auto autoPop       = ctx.AutoPopOnReturn(CLI::ValType::Variant, &obj, &GenerateHelp);
+        auto [type, token] = ctx.Peek();
+        bool done          = false;
+        // no optval allowed
+        // TODO : add to stack context
+        VisitorForVariant<T>::VisitAlternatives(obj, [&](auto const& key, auto& val) {
+            std::stringstream ss;
+            SerDes<std::remove_cvref_t<decltype(key)>, ProtocolString>::Write(ss, key);
+            // Has to be a boolean
+            if (!CLI::AreEqual(ss.str(), token)) { return; }
+            if constexpr (std::is_same_v<std::remove_cvref_t<decltype(val)>, std::monostate>) { return; }
+            else
+            {
+                done = true;
+                obj  = val;
+            }
+        });
+        if (!done) { return; }
+        ctx.MoveNext();
+        // TODO : add to stack context
+        VisitorForVariant<T>::VisitActiveAlternative(obj, [&](auto, auto& val) {    //
+            SerDes<std::remove_cvref_t<decltype(val)>, ProtocolCLI>::Read(val, ctx);
+        });
+        // Once we complete processing the variant. return immediately. Dont process any more args
+    }
+};
+
+inline std::string Normalize(std::string_view const& str)
+{
+    std::stringstream ss;
+    bool              first = true;
+    bool              last  = false;
+    for (auto ch : str)
+    {
+        if (std::isupper(ch) != 0)
+        {
+            if (first || last) { ss << static_cast<char>(std::tolower(ch)); }
+            else
+            {
+                ss << '-' << static_cast<char>(std::tolower(ch));
+                last = true;
+            }
+        }
+        else
+        {
+            ch = ch == '_' ? '-' : ch;
+            ss << ch;
+            last = false;
+        }
+        first = false;
+    }
+    return ss.str();
+};
 
 template <typename T>
 concept ConceptNamedTupleNotVariant = ConceptNamedTuple<T> && !ConceptVariant<T>;
@@ -327,6 +359,8 @@ template <Stencil::ConceptNamedTupleNotVariant T> struct SerDes<T, ProtocolCLI>
     }
 
     private:
+    template <typename TArg> static void GenerateHelp_(void* /* obj */, CLI::ArgsIterator<TArg>& /* ctx */) { TODO("Not Implemented"); }
+
     SUPPRESS_WARNINGS_START
     SUPPRESS_CLANG_WARNING("-Wlifetime-safety-invalidation")
     template <typename TKey, typename TVal, typename TObj, typename TArg>
@@ -426,16 +460,16 @@ template <Stencil::ConceptNamedTupleNotVariant T> struct SerDes<T, ProtocolCLI>
     template <typename TArg> static auto Read(T& obj, CLI::ArgsIterator<TArg>& ctx)
     {
         // std::unordered_map<void*, std::unique_ptr<IterableValuesVisitors>> iterableVistors;
+        auto   autoPop  = ctx.AutoPopOnReturn(CLI::ValType::Indexable, &obj, &GenerateHelp_);
         size_t stackpos = ctx.StackPos();
-        auto   autoPop  = ctx.AutoPopOnReturn();
         while (ctx.Valid(stackpos))
         {
             bool done          = false;
-            auto [type, token] = ctx.MoveNext();
+            auto [type, token] = ctx.Peek();
             if (type == CLI::TokenType::Invalid) { return; }
             if (type == CLI::TokenType::Positional)
             {
-                auto positionalarg = ctx.CurrentStackItem().positionalarg - 1;
+                auto positionalarg = ctx.CurrentStackItem().positionalarg;
                 // TODO : add to stack context
                 // Allow struct field assignment by name opt value instead of --opt=value
                 Visitor<T>::VisitAll(obj, [&](auto const& key, auto& val) {
@@ -443,8 +477,9 @@ template <Stencil::ConceptNamedTupleNotVariant T> struct SerDes<T, ProtocolCLI>
                     std::stringstream ss;
                     SerDes<std::remove_cvref_t<decltype(key)>, ProtocolString>::Write(ss, key);
                     // Has to be a boolean
-                    if (!AreEqual(ss.str(), token)) { return; }
+                    if (!CLI::AreEqual(ss.str(), token)) { return; }
                     done = true;
+                    ctx.MoveNext();
                     // Just step into the named tuple for the given key and process the rest
                     SerDes<std::remove_cvref_t<decltype(val)>, ProtocolCLI>::Read(val, ctx);
                 });
@@ -471,11 +506,12 @@ template <Stencil::ConceptNamedTupleNotVariant T> struct SerDes<T, ProtocolCLI>
                     Visitor<T>::VisitAll(obj, [&](auto const& key, auto& val) {
                         std::stringstream ss;
                         SerDes<std::remove_cvref_t<decltype(key)>, ProtocolString>::Write(ss, key);
-                        if (!AreEqual(ss.str(), token)) { return; }
+                        if (!CLI::AreEqual(ss.str(), token.substr(3))) { return; }
                         if constexpr (std::is_same_v<decltype(val), bool&>)
                         {
                             done = true;
                             val  = false;
+                            ctx.MoveNext();
                         }
                         // else { throw std::invalid_argument("arg --no-<name> passed when field <name> is not bool")}
                     });
@@ -484,23 +520,25 @@ template <Stencil::ConceptNamedTupleNotVariant T> struct SerDes<T, ProtocolCLI>
                 Visitor<T>::VisitAll(obj, [&](auto const& key, auto& val) {
                     std::stringstream ss;
                     SerDes<std::remove_cvref_t<decltype(key)>, ProtocolString>::Write(ss, key);
-                    if (!AreEqual(ss.str(), token)) { return; }
+                    if (!CLI::AreEqual(ss.str(), token)) { return; }
                     if constexpr (std::is_same_v<decltype(val), bool&>)
                     {
                         done = true;
                         val  = true;
-                        if (auto [valid, nexttoken] = ctx.PeekNext(); valid)
+                        if (auto [type, nexttoken] = ctx.MoveNext(); type != CLI::TokenType::Invalid)
                         {
-                            if (!IsBooleanValue_(nexttoken, val)) { ctx.MoveNext(); }
+                            if (IsBooleanValue_(nexttoken, val)) { ctx.MoveNext(); }
                         }
                         return;
                     }
+                    ctx.MoveNext();
                     SerDes<std::remove_cvref_t<decltype(val)>, ProtocolCLI>::Read(val, ctx);
                 });
             }
             else
             {
-                std::logic_error(fmt::format("Unknown type : {} for argument: {}. Possibly not implemented", typeid(T).name(), token));
+                throw std::logic_error(
+                    fmt::format("Unknown type : {} for argument: {}. Possibly not implemented", typeid(T).name(), token));
             }
         }
     }
@@ -534,6 +572,8 @@ template <Stencil::ConceptPreferIterable T> struct SerDes<T, ProtocolCLI>
 
 template <Stencil::ConceptPrimitive T> struct SerDes<T, ProtocolCLI>
 {
+    template <typename TArg> static void GenerateHelp(void* /* obj */, CLI::ArgsIterator<TArg>& /* ctx */) { TODO("Not implemented"); }
+
     template <typename TArg> static auto Write(CLI::ArgsIterator<TArg>& ctx, T const& obj)
     {
         std::stringstream ss;
@@ -543,8 +583,8 @@ template <Stencil::ConceptPrimitive T> struct SerDes<T, ProtocolCLI>
 
     template <typename TArg> static auto Read(T& obj, CLI::ArgsIterator<TArg>& ctx)
     {
-        auto popCtx        = ctx.AutoPopOnReturn();
-        auto [type, token] = ctx.MoveNext();
+        auto popCtx        = ctx.AutoPopOnReturn(CLI::ValType::Primitive, &obj, &GenerateHelp);
+        auto [type, token] = ctx.Peek();
         if (type == CLI::TokenType::Invalid) { return; }
         assert(type == CLI::TokenType::OptVal || type == CLI::TokenType::Positional);
         if constexpr (CLI::ConceptHasProtocolString<T>) { SerDes<T, ProtocolString>::Read(obj, token); }
@@ -552,11 +592,12 @@ template <Stencil::ConceptPrimitive T> struct SerDes<T, ProtocolCLI>
         {
             throw std::logic_error(fmt::format("Cannot Convert from string:{} -> {}", typeid(T).name(), token));
         }
+        ctx.MoveNext();
     }
 };
 
 template <typename T>
-concept ConceptIndexableNotNamedTupleNotVariant = ConceptIndexable<T> && !ConceptNamedTupleNotVariant<T>;
+concept ConceptIndexableNotNamedTupleNotVariant = ConceptIndexable<T> && !ConceptNamedTuple<T> && !ConceptVariant<T>;
 
 template <Stencil::ConceptIndexableNotNamedTupleNotVariant T> struct SerDes<T, ProtocolCLI>
 {
@@ -593,7 +634,7 @@ template <typename T, typename TInCtx> inline auto Parse(CLI::ArgsIterator<TInCt
         bool success       = true;
     } parseResult;
 
-    while (argsIt.Valid(0))
+    while (!argsIt.Finished())
     {
         Stencil::SerDes<T, ProtocolCLI>::Read(parseResult.obj, argsIt);
         if (argsIt.Help())
