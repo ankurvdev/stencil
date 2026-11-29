@@ -26,7 +26,6 @@ target_sources(
     PUBLIC
         FILE_SET HEADERS
         BASE_DIRS ${stencil_INCLUDE_PATH}
-        FILES_MATCHING PATTERN "*.h"
 )
 
 target_compile_definitions(codegen_runtime_tests PRIVATE HAVE_EMBEDRESOURCE=1)
