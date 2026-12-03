@@ -64,7 +64,7 @@ add_library(libstencil OBJECT
 )
 target_include_directories(libstencil PUBLIC src)
 add_lexyacc_library(TARGET Thrift LYFILE src/Thrift.ly SOURCES src/Thrift.cpp)
-target_include_directories(Thrift PUBLIC src)
+target_include_directories(Thrift PUBLIC src include)
 target_link_libraries(Thrift PUBLIC CommonMacros fmt::fmt-header-only)
 if (MSVC)
     # TOML11 has a nasty usage of insecure apis

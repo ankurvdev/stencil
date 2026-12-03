@@ -18,19 +18,19 @@ apt-get install --yes --no-install-recommends --quiet \
     lsb-release \
     software-properties-common
 
-CLANG_VERSION=19
+CLANG_VERSION=23
 
 UBUNTU_CODENAME=$(lsb_release --codename --short)
 UBUNTU_VERSION=$(lsb_release --release --short)
 
 # Configure package repository for clang toolchain.
-wget -q -O - https://apt.llvm.org/llvm-snapshot.gpg.key | apt-key add -
-apt-key adv --list-public-keys --with-fingerprint --with-colons | grep -i 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
-apt-add-repository "deb http://apt.llvm.org/${UBUNTU_CODENAME}/ llvm-toolchain-${UBUNTU_CODENAME}-${CLANG_VERSION} main"
+sudo mkdir -p -m 755 /etc/apt/keyrings
+wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/llvm-snapshot.gpg
+echo "deb [signed-by=/etc/apt/keyrings/llvm-snapshot.gpg] http://apt.llvm.org/${UBUNTU_CODENAME}/ llvm-toolchain-${UBUNTU_CODENAME}-${CLANG_VERSION} main" >> /etc/apt/sources.list
 
 # CMake repositoryn for latest cmake
-wget -q -O - https://apt.kitware.com/keys/kitware-archive-latest.asc | apt-key add -
-apt-add-repository "deb https://apt.kitware.com/ubuntu/ ${UBUNTU_CODENAME} main"
+wget -qO- https://apt.kitware.com/keys/kitware-archive-latest.asc | sudo gpg --dearmor -o /etc/apt/keyrings/kitware-archive-latest.gpg
+echo "deb [signed-by=/etc/apt/keyrings/kitware-archive-latest.gpg] https://apt.kitware.com/ubuntu/ ${UBUNTU_CODENAME} main" >> /etc/apt/sources.list
 
 echo "-- Configure package repository for gcc toolchain"
 # https://wiki.ubuntu.com/ToolChain
@@ -41,7 +41,7 @@ add-apt-repository --yes --no-update "ppa:ubuntu-toolchain-r/test"
 # llvm-ar and llvm-ranlib are needed if the compiler is clang
 apt-get update && \
 apt-get install --yes --no-install-recommends --quiet \
-    g++-12 clang-${CLANG_VERSION} clang-format-${CLANG_VERSION} \
+    g++-13 clang-${CLANG_VERSION} clang-format-${CLANG_VERSION} \
     libc++-${CLANG_VERSION}-dev libc++abi-${CLANG_VERSION}-dev \
     llvm-${CLANG_VERSION} cmake flex bison gettext \
 

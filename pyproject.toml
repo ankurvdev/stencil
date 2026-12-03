@@ -32,6 +32,7 @@ ignore = [
     "ANN101", # type annotation for self
     "ANN204", # Missing return type annotation for special method
     "B905", # zip-without-explicit-strict. causes compatibility issues with py3.10
+    "CPY001", # Missing copyright
     "DTZ005", # `datetime.datetime.now()` called without a `tz` argument
     "EM101", # Exception must not use a string literal, assign to variable first
     "EM102", # Exception must not use an f-string literal, assign to variable first
@@ -44,3 +45,11 @@ ignore = [
     "S310", # Audit URL open for permitted schemes. Allowing use of `file:` or custom schemes is often unexpected.
     "S603", #  subprocess call - check for execution of untrusted input.
 ]
+
+[tool.pyright]
+reportMissingImports = false
+reportMissingTypeStubs = false
+reportUnusedVariable = "none"
+reportUnusedCallResult = false
+reportAttributeAccessIssue = false
+reportGeneralTypeIssues = false

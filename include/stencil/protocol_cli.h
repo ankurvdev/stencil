@@ -271,7 +271,7 @@ concept ConceptHasProtocolCLI = Stencil::CLI::IsSpecialized<Stencil::SerDes<T, P
 
 template <ConceptVariant T> struct SerDes<T, ProtocolCLI>
 {
-    template <typename TArg> static auto Write(CLI::ArgsIterator<TArg>& ctx, T const& obj)
+    static auto Write(std::vector<std::string>& ctx, T const& obj)
     {
         VisitorForVariant<T>::VisitActiveAlternative(obj, [&](auto const& k, auto const& v) {
             using TKey = std::remove_cvref_t<decltype(k)>;
@@ -345,7 +345,7 @@ concept ConceptNamedTupleNotVariant = ConceptNamedTuple<T> && !ConceptVariant<T>
 template <Stencil::ConceptNamedTupleNotVariant T> struct SerDes<T, ProtocolCLI>
 {
 
-    template <typename TArg> static auto Write(CLI::ArgsIterator<TArg>& ctx, T const& obj)
+    static auto Write(std::vector<std::string>& ctx, T const& obj)
     {
         if constexpr (ConceptNamedTuple<T>)
         {
@@ -363,8 +363,8 @@ template <Stencil::ConceptNamedTupleNotVariant T> struct SerDes<T, ProtocolCLI>
 
     SUPPRESS_WARNINGS_START
     SUPPRESS_CLANG_WARNING("-Wlifetime-safety-invalidation")
-    template <typename TKey, typename TVal, typename TObj, typename TArg>
-    static void WriteForNamedTupleKeyValue_(TKey const& k, TVal const& v, TObj const& /*obj*/, CLI::ArgsIterator<TArg>& ctx)
+    template <typename TKey, typename TVal, typename TObj>
+    static void WriteForNamedTupleKeyValue_(TKey const& k, TVal const& v, TObj const& /*obj*/, std::vector<std::string>& ctx)
     {
         if constexpr (CLI::ConceptHasProtocolString<TVal>)
         {
@@ -546,11 +546,11 @@ template <Stencil::ConceptNamedTupleNotVariant T> struct SerDes<T, ProtocolCLI>
 
 template <Stencil::ConceptPreferIterable T> struct SerDes<T, ProtocolCLI>
 {
-    template <typename TArg> static auto Write(CLI::ArgsIterator<TArg>& ctx, T const& obj)
+    template <typename TArg> static auto Write(std::vector<std::string>& ctx, T const& obj)
     {
         Visitor<T>::VisitAll(obj, [&](auto, auto& v) {
             SerDes<std::remove_cvref_t<decltype(v)>, ProtocolCLI>::Write(ctx, v);
-            ctx.push_back("-");
+            ctx.emplace_back("-");
         });
     }
 
@@ -574,7 +574,7 @@ template <Stencil::ConceptPrimitive T> struct SerDes<T, ProtocolCLI>
 {
     template <typename TArg> static void GenerateHelp(void* /* obj */, CLI::ArgsIterator<TArg>& /* ctx */) { TODO("Not implemented"); }
 
-    template <typename TArg> static auto Write(CLI::ArgsIterator<TArg>& ctx, T const& obj)
+    static auto Write(std::vector<std::string>& ctx, T const& obj)
     {
         std::stringstream ss;
         SerDes<T, ProtocolString>::Write(ss, obj);
@@ -601,8 +601,7 @@ concept ConceptIndexableNotNamedTupleNotVariant = ConceptIndexable<T> && !Concep
 
 template <Stencil::ConceptIndexableNotNamedTupleNotVariant T> struct SerDes<T, ProtocolCLI>
 {
-    template <typename TArg> [[noreturn]] static auto Write(CLI::ArgsIterator<TArg>& /* ctx */, T const& /* obj */)
-    { TODO("Not implemented"); }
+    [[noreturn]] static auto Write(std::vector<std::string>& /* ctx */, T const& /* obj */) { TODO("Not implemented"); }
     template <typename TArg> [[noreturn]] static auto Read(T& /* obj */, CLI::ArgsIterator<TArg>& /* ctx */) { TODO("Not implemented"); }
 };
 
@@ -612,7 +611,7 @@ struct SerDes<std::array<uint16_t, N>, ProtocolCLI>
 {
     using TObj = std::array<uint16_t, N>;
 
-    template <typename TArg> static auto Write(CLI::ArgsIterator<TArg>& ctx, TObj const& obj)
+    static auto Write(std::vector<std::string>& ctx, TObj const& obj)
     {
         std::stringstream ss;
         SerDes<TObj, ProtocolString>::Write(ss, obj);

@@ -12,7 +12,7 @@ if (-not (Get-Command -Name "cmake")) {
 foreach ($arch in $archs) {
     mkdir -p ("cmake-build-" + $arch)
     pushd ("cmake-build-" + $arch)
-    cmake.exe -G "Visual Studio 17 2022", "-A" $(if ($arch -eq "x86") { "Win32" } else { $arch }) "$PSScriptRoot\.."
+    cmake.exe -G "Visual Studio 18 2026", "-A" $(if ($arch -eq "x86") { "Win32" } else { $arch }) "$PSScriptRoot\.."
     if (-not $?) {throw "CMake Generate Failed"}
     cmake.exe --build . --config Debug -j --verbose --target package
     if (-not $?) {throw "CMake Build Failed"}
